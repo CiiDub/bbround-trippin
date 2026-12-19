@@ -96,10 +96,9 @@ Replace `<YOUR_MAC_USER>` with your macOS username:
     <string>com.user.ssh-agent-rtedit</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/usr/bin/ssh-agent</string>
-        <string>-D</string>
-        <string>-a</string>
-        <string>/Users/<YOUR_MAC_USER>/.ssh/rtedit-agent.sock</string>
+        <string>/bin/sh</string>
+        <string>-c</string>
+        <string>rm -f /Users/<YOUR_MAC_USER>/.ssh/rtedit-agent.sock && exec /usr/bin/ssh-agent -D -a /Users/<YOUR_MAC_USER>/.ssh/rtedit-agent.sock</string>
     </array>
     <key>RunAtLoad</key>
     <true/>
@@ -139,7 +138,7 @@ Host mac-callback
 	StrictHostKeyChecking accept-new
 ```
 
-*Ensure __/etc/ssh/sshd_config__ on the remote server permits `AcceptEnv BB_` and `AllowTcpForwarding yes`.)*
+*Ensure __/etc/ssh/sshd_config__ on the remote server permits `AcceptEnv BB_\*` and `AllowTcpForwarding yes`.)*
 
 ### 2. Mac Client
 Point your remote hosts to `rtedit-agent.sock`, enable `RemoteForward`, and disable `ForwardAgent` globally under `Host *`:
