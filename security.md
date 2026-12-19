@@ -33,15 +33,12 @@ Create __bbedit-ssh-wrapper__ on your Mac, make it executable and available on y
 
 ```sh
 #!/bin/sh
-
-# Reject empty commands or shell chaining/redirection characters
-# Created to harden the security when using rtedit script.
-
+# Reject empty commands, newlines, or shell chaining/redirection characters
 export PATH="/usr/local/bin:/opt/homebrew/bin:$PATH"
 
 case "$SSH_ORIGINAL_COMMAND" in
-    "" | *[\;\&\|\`\$\(\)\<\>
-]*)
+    "" | *[\;\&\|\`\$\(\)\<\>]* | *"
+"*)
         printf 'Blocked unsafe command\n' >&2
         exit 1
         ;;
