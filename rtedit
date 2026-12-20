@@ -32,7 +32,7 @@ setup_server_user_host_string(){
 create_tmp_file_if_flag(){
   # If param is -c, --create, -u or --create-unix create file.
   # BBEdit uses these params locally but not when opening a file remotely.
-  printf '%s\n' "$params" | grep -Eq -- '(^|[[:space:]])(--create-unix|--create|-c|-u)([[:space:]]|$)' || {
+  [ "$create_flag" -eq 1 ] || {
       tmp_file=0
       return
   }
@@ -49,7 +49,7 @@ delete_tmp_file(){
 
 is_valid_file_dir(){
   # Check if file or dir (-e)exists and is (-r)readable.
-  [ -e "$filepath" ] || { echo "This file does not exits."; exit 1; }
+  [ -e "$filepath" ] || { echo "This file does not exist."; exit 1; }
   [ -r "$filepath" ] || { echo "Check permissions on this file."; exit 1; }
 }
 
@@ -60,6 +60,65 @@ expand_filepath(){
   [ -d "$filepath" ] && filepath="${filepath}/"
 }
 
+shell_quote(){
+  # Wrap in single quotes, turning each embedded ' into '\''.
+  printf "'%s'" "$( printf '%s' "$1" | sed "s/'/'\\\\''/g" )"
+}
+
+quote_args(){
+  # Quote every argument and join them with spaces (leading space included).
+  _quoted=""
+  for _arg in "$@"; do
+    _quoted="${_quoted} $( shell_quote "$_arg" )"
+  done
+  printf '%s' "$_quoted"
+}
+
+split_args(){
+  # The last argument is the path. Everything before it is a flag for BBEdit.
+  # Keeping the arguments separate is what lets paths contain spaces.
+  filepath=""
+  params=""
+  create_flag=0
+  _count=$#
+  _i=1
+  for _arg in "$@"; do
+    if [ "$_i" -lt "$_count" ]; then
+      params="${params} $( shell_quote "$_arg" )"
+      case "$_arg" in
+        -c|--create|-u|--create-unix) create_flag=1 ;;
+      esac
+    else
+      filepath="$_arg"
+    fi
+    _i=$(( _i + 1 ))
+  done
+}
+
+urlencode_path(){
+  # Percent-encode a path for an sftp:// URL (RFC 3986). Keeps A-Z a-z 0-9 . _ ~ / -
+  # and encodes every other byte as %XX. od feeds awk plain hex bytes, so this
+  # is safe for spaces, quotes, newlines and UTF-8 alike.
+  printf '%s' "$1" | od -An -v -tx1 | awk '
+    BEGIN {
+      safe = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz._~/-"
+      for ( i = 0; i < 256; i++ ) {
+        hex = sprintf( "%02x", i )
+        if ( i > 32 && i < 127 && index( safe, sprintf( "%c", i ) ) )
+          out[hex] = sprintf( "%c", i )
+        else
+          out[hex] = sprintf( "%%%02X", i )
+      }
+    }
+    { for ( i = 1; i <= NF; i++ ) printf "%s", out[tolower( $i )] }
+  '
+}
+
+stdin_is_a_pipe(){
+  # True when input is piped in, false when stdin is a terminal.
+  [ ! -t 0 ]
+}
+
 # Variable is meant to expand on client side.
 # shellcheck disable=SC2029 
 run_me(){
@@ -68,21 +127,22 @@ run_me(){
   client_login="${BB_USER}@${BB_HOST}"
   # Input is from STDIN. Example: ls | bbedit
   # Open BBEdit on client with piped input from server.
-  [ -t 0 ] || { ssh "$client_login" bbedit "$@"; exit 0; }
+  stdin_is_a_pipe && { ssh "$client_login" "bbedit$( quote_args "$@" )"; exit 0; }
 
   # Input is a file from a tty.
   host_server=$( hostname )
-  params=$( echo "$@" | awk '{ $NF=""; print $0 }' )
-  filepath=$( echo "$@" | awk '{ print $NF }' )
-  
+  split_args "$@"
+
   create_tmp_file_if_flag
   is_valid_file_dir
   
   setup_server_user_host_string
   expand_filepath
-  ssh "$client_login" "bbedit $params 'sftp://${server_user_host_string}/${filepath}'"
+  encoded_path=$( urlencode_path "$filepath" )
+  ssh "$client_login" "bbedit${params} 'sftp://${server_user_host_string}/${encoded_path}'"
 
   delete_tmp_file
 }
 
-run_me "$@"
+# Tests set RTEDIT_SOURCED=1 to load the functions without running them.
+[ -n "$RTEDIT_SOURCED" ] || run_me "$@"
