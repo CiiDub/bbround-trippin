@@ -23,4 +23,4 @@ man ${sec:+"$sec"} "$cmd" > /dev/null || exit 16
 # Get the formatted man page, filter out backspaces and convert tabs
 # to spaces, and open the text in a new BBEdit document. Set the title
 # of the window, set the document type and scroll to the top.
-man ${sec:+"$sec"} "$cmd" | col -bx | rtedit --view-top --clean -m "unix-man-page" -t "$cmd\( $sec \)"
+man ${sec:+"$sec"} "$cmd" | col -bx | rtedit --view-top --clean -m "unix-man-page" -t "$cmd${sec:+.$sec}"
