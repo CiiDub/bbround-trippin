@@ -1,0 +1,303 @@
+#!/usr/bin/env sh
+
+# Unit tests for rtedit.
+#
+# No SSH, keys, network or BBEdit are needed. rtedit is sourced, ssh is
+# replaced by a function that records the command rtedit would have sent, and
+# a copy of the wrapper's blocklist decides if that command would be allowed.
+#
+# Run it with:  sh Tests/test_rtedit_unit
+
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+RTEDIT="${RTEDIT:-$SCRIPT_DIR/../rtedit}"
+[ -r "$RTEDIT" ] || { printf 'Cannot find rtedit at %s\n' "$RTEDIT" >&2; exit 1; }
+
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+BLUE='\033[0;34m'
+NC='\033[0m'
+
+TOTAL_TESTS=0
+FAILED_TESTS=0
+
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/rtedit-unit.XXXXXX") || exit 1
+trap 'rm -rf "$WORK"' EXIT INT TERM
+BASE=$(cd "$WORK" && pwd -P)
+case "$BASE" in
+    *[!A-Za-z0-9._/-]*) printf 'Temp dir %s has characters the tests do not expect.\n' "$BASE" >&2; exit 1 ;;
+esac
+
+# ---------------------------------------------------------------- helpers ---
+
+assert_eq(){ # label expected actual
+    TOTAL_TESTS=$((TOTAL_TESTS + 1))
+    if [ "$2" = "$3" ]; then
+        printf '%bPassed%b  %s\n' "$GREEN" "$NC" "$1"
+    else
+        FAILED_TESTS=$((FAILED_TESTS + 1))
+        printf '%bFailed%b  %s\n    expected: [%s]\n    actual:   [%s]\n' "$RED" "$NC" "$1" "$2" "$3"
+    fi
+}
+
+assert_true(){ # label command...
+    _label=$1; shift
+    if "$@"; then assert_eq "$_label" yes yes; else assert_eq "$_label" yes no; fi
+}
+
+assert_false(){ # label command...
+    _label=$1; shift
+    if "$@"; then assert_eq "$_label" no yes; else assert_eq "$_label" no no; fi
+}
+
+contains(){ # haystack needle
+    case "$1" in *"$2"*) return 0 ;; *) return 1 ;; esac
+}
+
+# A copy of the case statement in the bbedit-ssh-wrapper (see security.md).
+# Keep in sync with it. Returns 0 when the wrapper would run the command.
+wrapper_allows(){
+    case "$1" in
+        "" | *[\;\&\|\`\$\(\)\<\>]* | *"
+"*) return 1 ;;
+        bbedit | "bbedit "*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+section(){ printf '\n%b%s%b\n' "$BLUE" "$1" "$NC"; }
+
+# ------------------------------------------------------ load rtedit, stub ---
+
+RTEDIT_SOURCED=1
+# shellcheck source=../rtedit
+. "$RTEDIT"
+
+SSH_LOG="$WORK/ssh_command"
+SSH_WATCH=""
+PRETEND_PIPE=1
+
+# Replaces ssh. Records the command string (the 2nd argument).
+# shellcheck disable=SC2329
+ssh(){
+    printf '%s' "$2" > "$SSH_LOG"
+    [ -n "$SSH_WATCH" ] && [ -e "$SSH_WATCH" ] && echo existed > "$WORK/watch_result"
+    return 0
+}
+
+# Replaces rtedit's terminal check so tests choose which branch runs.
+# shellcheck disable=SC2329
+stdin_is_a_pipe(){ return "$PRETEND_PIPE"; }
+
+SSH_CLIENT="127.0.0.1 1 2"
+BB_USER=tester
+BB_HOST=localhost
+BB_SSH_HOST=tester@server
+
+# Runs rtedit as if stdin were a terminal (PRETEND_PIPE=1) or a pipe (=0).
+# Results: $cmd (what would go over ssh), $rc (exit status), $out (its output).
+run_rtedit(){
+    rm -f "$SSH_LOG"
+    out=$( ( run_me "$@" ) 2>&1 )
+    rc=$?
+    cmd=$( cat "$SSH_LOG" 2>/dev/null )
+}
+as_terminal(){ PRETEND_PIPE=1; run_rtedit "$@"; }
+as_pipe(){ PRETEND_PIPE=0; run_rtedit "$@"; }
+
+# What rtedit should send for an already-encoded absolute path.
+url_cmd(){ printf "bbedit%s 'sftp://tester@server/%s'" "$2" "$1"; }
+
+# ------------------------------------------------------- urlencode_path ---
+
+section "urlencode_path"
+assert_eq "safe characters are kept" "/tmp/a-b_c.d~e/f.txt" "$( urlencode_path '/tmp/a-b_c.d~e/f.txt' )"
+assert_eq "space"                    "/a%20b"               "$( urlencode_path '/a b' )"
+assert_eq "single quote"             "/it%27s"              "$( urlencode_path "/it's" )"
+assert_eq "double quote"             "/say%22hi%22"         "$( urlencode_path '/say"hi"' )"
+assert_eq "parentheses"              "/%28x%29"             "$( urlencode_path '/(x)' )"
+assert_eq "dollar and backtick"      "/%24%60"              "$( urlencode_path '/$`' )"
+assert_eq "percent sign"             "/100%25"              "$( urlencode_path '/100%' )"
+assert_eq "shell operators"          "/%26%3B%7C%3C%3E"     "$( urlencode_path '/&;|<>' )"
+assert_eq "URL syntax ? and #"       "/a%3Fb%23c"           "$( urlencode_path '/a?b#c' )"
+assert_eq "plus is encoded"          "/c%2B%2B"             "$( urlencode_path '/c++' )"
+assert_eq "backslash"                "/a%5Cb"               "$( urlencode_path '/a\b' )"
+assert_eq "UTF-8 (2 bytes)"          "/caf%C3%A9"           "$( urlencode_path '/café' )"
+assert_eq "UTF-8 (4 bytes)"          "/%F0%9F%98%80"        "$( urlencode_path '/😀' )"
+assert_eq "newline"                  "/a%0Ab"               "$( urlencode_path "/a
+b" )"
+assert_eq "trailing slash kept"      "/dir%20x/"            "$( urlencode_path '/dir x/' )"
+assert_eq "empty input"              ""                     "$( urlencode_path '' )"
+
+NASTY='/a b'\''c"d;e&f|g`h$i(j)k<l>m%n?o#p\q'
+ENCODED=$( urlencode_path "$NASTY" )
+assert_true  "encoded output is allowed by the wrapper" wrapper_allows "bbedit '$ENCODED'"
+assert_false "encoded output has no quote, space or backslash" contains "$ENCODED" "'"
+assert_false "encoded output has no space" contains "$ENCODED" " "
+
+# ---------------------------------------------------------- shell_quote ---
+
+section "shell_quote"
+assert_eq "plain word"     "'abc'"          "$( shell_quote abc )"
+assert_eq "with a space"   "'a b'"          "$( shell_quote 'a b' )"
+assert_eq "empty string"   "''"             "$( shell_quote '' )"
+assert_eq "single quote"   "'it'\\''s'"     "$( shell_quote "it's" )"
+assert_eq "command syntax stays literal" "'\$(touch x)'" "$( shell_quote '$(touch x)' )"
+
+# Quoting then evaluating must give back exactly one argument equal to the
+# original, whatever it contains. Runs in a subshell so that a broken quoter
+# fails the test instead of aborting the whole run.
+for s in 'plain' 'a b' "it's" '"dq"' '$(touch /tmp/x)' '`id`' 'a;b&c|d' '*' '\n' '-m' "'" "''" '\'; do
+    got=$( eval "set -- $( shell_quote "$s" )" 2>/dev/null && printf '%s' "$#:$1" )
+    assert_eq "round trip [$s]" "1:$s" "$got"
+done
+
+# ----------------------------------------------------------- split_args ---
+
+section "split_args"
+split_args plain.txt
+assert_eq "one argument: path"        "plain.txt" "$filepath"
+assert_eq "one argument: no params"   ""          "$params"
+assert_eq "one argument: no create"   "0"         "$create_flag"
+
+split_args "my notes.txt"
+assert_eq "quoted path keeps its space" "my notes.txt" "$filepath"
+
+split_args -m python "my notes.py"
+assert_eq "flags: path is last argument" "my notes.py"      "$filepath"
+assert_eq "flags: each is quoted"        " '-m' 'python'"   "$params"
+
+split_args -t "it's a title" file.txt
+assert_eq "flag value with quote and spaces" " '-t' 'it'\\''s a title'" "$params"
+
+for f in -c --create -u --create-unix; do
+    split_args "$f" new.txt
+    assert_eq "create flag $f detected" 1 "$create_flag"
+done
+split_args -m python new.txt
+assert_eq "no create flag"              0 "$create_flag"
+split_args
+assert_eq "no arguments: empty path"    "" "$filepath"
+split_args -c
+assert_eq "a lone flag is the path"     "-c" "$filepath"
+assert_eq "a lone flag is not a flag"   0    "$create_flag"
+
+# ------------------------------------------------ run_me: file (terminal) ---
+
+section "run_me, file branch (command sent over ssh)"
+mkdir "$WORK/files"
+cd "$WORK/files" || exit 1
+: > plain.txt
+: > "my notes.txt"
+: > "it's.txt"
+: > "paren (1).txt"
+: > 'dollar$.txt'
+: > "100% done.txt"
+: > "café.txt"
+: > 'semi;colon.txt'
+: > 'a&b.txt'
+: > 'q?mark#hash.txt'
+mkdir "dir with space"
+P="$BASE/files"
+
+check_file(){ # filename encoded-name
+    as_terminal "$1"
+    assert_eq    "[$1] command" "$( url_cmd "$P/$2" "" )" "$cmd"
+    assert_true  "[$1] allowed by the wrapper" wrapper_allows "$cmd"
+}
+check_file plain.txt            plain.txt
+check_file "my notes.txt"       "my%20notes.txt"
+check_file "it's.txt"           "it%27s.txt"
+check_file "paren (1).txt"      "paren%20%281%29.txt"
+check_file 'dollar$.txt'        "dollar%24.txt"
+check_file "100% done.txt"      "100%25%20done.txt"
+check_file "café.txt"           "caf%C3%A9.txt"
+check_file 'semi;colon.txt'     "semi%3Bcolon.txt"
+check_file 'a&b.txt'            "a%26b.txt"
+check_file 'q?mark#hash.txt'    "q%3Fmark%23hash.txt"
+check_file "dir with space"     "dir%20with%20space/"
+
+as_terminal -m python -t "my title" "my notes.txt"
+assert_eq   "flags and spaced path" \
+    "$( url_cmd "$P/my%20notes.txt" " '-m' 'python' '-t' 'my title'" )" "$cmd"
+assert_true "flags and spaced path allowed" wrapper_allows "$cmd"
+
+as_terminal -t "it's" plain.txt
+assert_eq   "flag value with a quote" \
+    "$( url_cmd "$P/plain.txt" " '-t' 'it'\\''s'" )" "$cmd"
+assert_true "flag value with a quote allowed" wrapper_allows "$cmd"
+
+# Flag values are not encoded, so the wrapper keeps blocking dangerous ones.
+as_terminal -t "a (b)" plain.txt
+assert_false "flag value with parentheses is blocked" wrapper_allows "$cmd"
+as_terminal -t 'x;touch /tmp/pwned' plain.txt
+assert_false "flag value with ; is blocked" wrapper_allows "$cmd"
+as_terminal -t '$(id)' plain.txt
+assert_false "flag value with \$() is blocked" wrapper_allows "$cmd"
+
+# -------------------------------------------------- run_me: create flags ---
+
+section "run_me, create flags"
+rm -f "$WORK/watch_result"
+SSH_WATCH="$BASE/files/brand new.txt"
+as_terminal -c "brand new.txt"
+SSH_WATCH=""
+assert_eq   "-c: flag passed to bbedit" "$( url_cmd "$P/brand%20new.txt" " '-c'" )" "$cmd"
+assert_eq   "-c: file exists while bbedit opens it" existed "$( cat "$WORK/watch_result" 2>/dev/null )"
+assert_false "-c: temp file removed afterwards" test -e "$WORK/files/brand new.txt"
+
+printf 'keep me\n' > "$WORK/files/existing.txt"
+as_terminal --create existing.txt
+assert_eq   "--create does not clobber an existing file" "keep me" "$( cat "$WORK/files/existing.txt" )"
+
+# ------------------------------------------------ run_me: piped branch ---
+
+section "run_me, piped branch"
+as_pipe -t "it's" -m python
+assert_eq   "flags are quoted individually" "bbedit '-t' 'it'\\''s' '-m' 'python'" "$cmd"
+assert_true "quoted flags allowed" wrapper_allows "$cmd"
+as_pipe
+assert_eq   "no arguments sends bare bbedit" "bbedit" "$cmd"
+as_pipe /dev/null
+assert_eq   "a path argument is quoted too" "bbedit '/dev/null'" "$cmd"
+
+# ------------------------------------------------------------ run_me: errors ---
+
+section "run_me, errors (ssh must not be called)"
+as_terminal does_not_exist.txt
+assert_eq    "missing file: exit status" 1 "$rc"
+assert_true  "missing file: message" contains "$out" "does not exist"
+assert_eq    "missing file: ssh not called" "" "$cmd"
+
+as_terminal
+assert_eq    "no arguments: exit status" 1 "$rc"
+assert_eq    "no arguments: ssh not called" "" "$cmd"
+
+if [ "$(id -u)" -ne 0 ]; then
+    : > "$WORK/files/locked.txt"; chmod 000 "$WORK/files/locked.txt"
+    as_terminal locked.txt
+    assert_eq   "unreadable file: exit status" 1 "$rc"
+    assert_true "unreadable file: message" contains "$out" "permissions"
+    assert_eq   "unreadable file: ssh not called" "" "$cmd"
+    chmod 600 "$WORK/files/locked.txt"
+fi
+
+SAVED_CLIENT=$SSH_CLIENT; SSH_CLIENT=""
+as_terminal plain.txt
+SSH_CLIENT=$SAVED_CLIENT
+assert_eq    "not an SSH session: exit status" 1 "$rc"
+assert_eq    "not an SSH session: ssh not called" "" "$cmd"
+
+SAVED_USER=$BB_USER; BB_USER=""
+as_terminal plain.txt
+BB_USER=$SAVED_USER
+assert_eq    "BB_USER unset: exit status" 1 "$rc"
+assert_true  "BB_USER unset: message" contains "$out" "BB_USER"
+
+# ------------------------------------------------------------------ summary ---
+
+printf '\n%bUnit Test Summary%b\n' "$BLUE" "$NC"
+printf 'Total tests: %s\n' "$TOTAL_TESTS"
+printf 'Passed: %s\n' "$((TOTAL_TESTS - FAILED_TESTS))"
+printf 'Failed: %s\n' "$FAILED_TESTS"
+
+[ "$FAILED_TESTS" -eq 0 ]
