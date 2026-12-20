@@ -52,6 +52,8 @@ case "$SSH_ORIGINAL_COMMAND" in
         ;;
 esac
 ```
+> [!NOTE]
+> Paths can contain spaces and special characters; `rtedit` encodes them for you. Flag values are not encoded, and the command-restricted wrapper rejects ``; & | $ ( ) < > ` `` and newlines, so something like `-t "a (b)"` fails with "Blocked unsafe command". That is deliberate.
 
 ---
 
