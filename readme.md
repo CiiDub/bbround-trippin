@@ -7,17 +7,19 @@ It offers a [Command-line tool](https://www.barebones.com/products/bbedit/benefi
 
 Use it in a very similar way as you would with local files:
 
-- ```Server_Prompt$ rtedit file.txt``` --> _opens file.txt._
+- `Server_Prompt$ rtedit file.txt` --> _opens file.txt._
 
-- ```Server_Prompt$ rtedit .``` --> _opens BBEdit’s sftp browser to the current directory._
+- `Server_Prompt$ rtedit "funny file name.txt"` --> _opens funny file name.txt._
 
-- ```Server_Prompt$ rtedit ~``` --> _opens BBEdit’s sftp browser to the home directory._
+- `Server_Prompt$ rtedit .` --> _opens BBEdit’s sftp browser to the current directory._
 
-- ```Server_Prompt$ rtedit /etc``` --> _opens BBEdit’s sftp browser to the etc directory._
+- `Server_Prompt$ rtedit ~` --> _opens BBEdit’s sftp browser to the home directory._
+
+- `Server_Prompt$ rtedit /etc` --> _opens BBEdit’s sftp browser to the etc directory._
 
 Including pipes and flags:
 
-- ```Server_Prompt$ man seq | col -b | rtedit --view-top -m unix-man-page``` --> _Opens the manual for __seq__ in BBEdit with the language set to Unix man page and the window scrolled to the top._
+- `Server_Prompt$ man seq | col -b | rtedit --view-top -m unix-man-page` --> _opens the manual for **seq** in BBEdit with the language set to Unix man page and the window scrolled to the top._
 
 ## Install and configure.
 
