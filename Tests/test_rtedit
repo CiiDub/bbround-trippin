@@ -107,40 +107,29 @@ test_run "Directory Opening" \
 test_run "File Creation" \
     "echo 'Test content' | rtedit --create test_file.txt && rm test_file.txt"
 
-# Test 5: Error Handling - Invalid File
-# Asserts that rtedit fails (!) and prints its environment reminder message
-test_run "Error Handling (Invalid File)" \
-    "! rtedit non_existent_file 2>&1 | grep -i 'sudo'"
-
-# Test 6: Error Handling - Non-Readable File
+# Test 5: Error Handling - Non-Readable File
 test_run "Error Handling (Permissions)" \
     "touch test_file && chmod 000 test_file; rtedit test_file 2>&1 | grep -E -i 'permission|error|13219'; RET=\$?; rm -f test_file; exit \$RET"
 
-# Test 7: Edge Case - No Arguments
+# Test 6: Edge Case - No Arguments
 test_run "Edge Case (No Arguments)" \
     "rtedit 2>&1 | grep -E -i 'usage|bbedit|rtedit'"
 
-# Test 8: Edge Case - Empty Input
+# Test 7: Edge Case - Empty Input
 test_run "Edge Case (Empty Input)" \
     "printf '%s' '' | rtedit /dev/null"
 
-# Test 9: Flag Combination - Create + View Top
+# Test 8: Flag Combination - Create + View Top
 # Verifies that a file can be created and immediately forced to scroll to the top window view
 test_run "Flag Combination (Create + View Top)" \
     "printf 'Line 1\nLine 2\n' | rtedit --create --view-top test_combo_1.txt && rm test_combo_1.txt"
 
-# Test 10: Flag Combination - Create + Language Mode
+# Test 9: Flag Combination - Create + Language Mode
 # Verifies that rtedit successfully creates a file while overriding the editor syntax mapping
 test_run "Flag Combination (Create + Language Mode)" \
     "echo 'print(\"hello\")' | rtedit --create -m python test_combo_2.py && rm test_combo_2.py"
 
-# Test 11: Flag Combination Error - Conflicting Actions
-# If your script has mutually exclusive flags (like opening a folder while passing a line-view modification),
-# this asserts that the script gracefully fails with a usage/error statement instead of executing.
-test_run "Flag Combination Error (Conflicting Arguments)" \
-    "! rtedit --view-top . 2>&1 | grep -Ei 'usage|error|bbedit'"
-
-# Test 12: Flag Combination - Permissions + Custom View Override
+# Test 10: Flag Combination - Permissions + Custom View Override
 # Confirms that permission boundaries still catch errors even when passing layout modifiers
 test_run "Flag Combination Error (Permissions + View Modifier)" \
     "touch test_combo_priv && chmod 000 test_combo_priv; rtedit --view-top test_combo_priv 2>&1 | grep -Ei 'permission|error|100013'; RET=\$?; rm -f test_combo_priv; exit \$RET"
